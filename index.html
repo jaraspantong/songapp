@@ -518,7 +518,7 @@ function wavBlob(x,sr){const n=x.length,b=new ArrayBuffer(44+n*2),v=new DataView
   w(0,"RIFF");v.setUint32(4,36+n*2,true);w(8,"WAVEfmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,"data");v.setUint32(40,n*2,true);
   let pk=0;for(let i=0;i<n;i++)pk=Math.max(pk,Math.abs(x[i]));const g=pk>0?0.95/pk:1;
   for(let i=0;i<n;i++)v.setInt16(44+i*2,Math.max(-1,Math.min(1,x[i]*g))*32767,true);return new Blob([b],{type:"audio/wav"})}
-async function processAudio(buf,title,blob){
+async function processAudio(buf,title,blob,extra){
   if(buf.duration<3)throw new Error("เพลงสั้นเกินไป (ต้องยาวกว่า 3 วินาที)");
   const SR=22050,off=new (window.OfflineAudioContext||window.webkitOfflineAudioContext)(1,Math.ceil(buf.duration*SR),SR),src=off.createBufferSource();src.buffer=buf;src.connect(off.destination);src.start();
   const mono=(await off.startRendering()).getChannelData(0),x=new Float32Array(mono);
@@ -526,7 +526,7 @@ async function processAudio(buf,title,blob){
   overlay("กำลังจับจังหวะ…",0.05);
   const r=await runAnalysis(x,SR,(m,p)=>overlay(m,p));
   overlay("กำลังบันทึก…",0.98);
-  const s={id:"s"+Date.now().toString(36),title:title,created:Date.now(),dur:r.dur,key:r.key,conf:r.conf,alt:r.alt,bpm:r.bpm,chords:r.chords,blob:blob,type:blob.type};
+  const s={id:"s"+Date.now().toString(36),title:title,created:Date.now(),dur:r.dur,key:r.key,conf:r.conf,alt:r.alt,bpm:r.bpm,chords:r.chords,blob:blob,type:blob.type};Object.assign(s,extra||{});
   await dbPut(s);songs.unshift(s);$("#over").classList.remove("on");openSongView(s)}
 $("#file").onchange=async e=>{const f=e.target.files[0];if(!f)return;closeSheet();
   try{overlay("กำลังอ่านไฟล์เพลง…",0.02);await sleep(30);const ab=await f.arrayBuffer(),buf=await decode(ab.slice(0));await processAudio(buf,f.name.replace(/\.[^.]+$/,""),f)}
@@ -536,12 +536,20 @@ $("#file").onchange=async e=>{const f=e.target.files[0];if(!f)return;closeSheet(
 const SRC=[{n:"YouTube",c:"#ff0000",u:q=>q?"https://www.youtube.com/results?search_query="+encodeURIComponent(q):"https://www.youtube.com/"},
   {n:"YouTube Music",c:"#c4302b",u:q=>q?"https://music.youtube.com/search?q="+encodeURIComponent(q):"https://music.youtube.com/"},
   {n:"Spotify",c:"#1db954",u:q=>q?"https://open.spotify.com/search/"+encodeURIComponent(q):"https://open.spotify.com/"}];
-let lastQ="";
+let lastQ="",netResults=[];
+const ICO_F='<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+const ICO_M='<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1a7 7 0 0 0 6-6.9z"/></svg>';
 function openImport(){openSheet(`<h2 style="margin:0 0 10px">นำเข้าเพลง</h2>
-  <button class="btn pri" id="imFile" style="width:100%;text-align:left;display:flex;gap:12px;align-items:center"><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span><b>ไฟล์เพลง / วิดีโอ</b><br><span style="font-weight:400;font-size:13px;opacity:.9">จากแอปไฟล์ หรือคลังรูปภาพ (รวมคลิปบันทึกหน้าจอ)</span></span></button>
-  <button class="btn" id="imMic" style="width:100%;text-align:left;display:flex;gap:12px;align-items:center;margin-top:8px"><span style="color:var(--a2);display:flex"><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1a7 7 0 0 0 6-6.9z"/></svg></span><span><b>อัดเสียงผ่านไมค์</b><br><span style="font-weight:400;font-size:13px;color:var(--sub)">เปิดเพลงจากลำโพง/ทีวี/อีกเครื่อง แล้วให้แอปฟัง</span></span></button>
-  <h2 style="margin:18px 0 8px;font-size:16px">หาเพลงจากแอปอื่น</h2>
-  <input class="search" id="imQ" type="search" placeholder="ชื่อเพลง (ไม่ใส่ก็ได้)" value="${esc(lastQ)}" style="background:var(--chip);margin-bottom:8px" aria-label="ชื่อเพลง">
+  <h2 style="margin:4px 0 8px;font-size:16px">ค้นหาเพลงจากเน็ต</h2>
+  <form id="netF" class="row" style="gap:8px"><input class="search grow" id="netQ" type="search" enterkeyhint="search" placeholder="ชื่อเพลง หรือ ชื่อศิลปิน" value="${esc(lastQ)}" style="margin:0;background:var(--chip)" aria-label="ชื่อเพลงหรือศิลปิน"><button class="btn pri" type="submit">ค้นหา</button></form>
+  <p class="small" style="margin:6px 0 8px">ได้เพลงตัวอย่าง 30 วินาที (จาก iTunes) มาแกะคอร์ดท่อนนั้น ถ้าอยากได้ทั้งเพลงใช้ไฟล์หรืออัดผ่านไมค์</p>
+  <div id="netRes"></div>
+  <details style="margin:4px 0 6px"><summary class="small" style="font-weight:600;color:var(--ink);padding:6px 0">มีลิงก์ไฟล์เพลง (.mp3 / .m4a)?</summary>
+   <form id="urlF" class="row" style="gap:8px;margin-top:6px"><input class="search grow" id="urlQ" type="url" placeholder="https://…/song.mp3" style="margin:0;background:var(--chip)" aria-label="ลิงก์ไฟล์เพลง"><button class="btn" type="submit">แกะคอร์ด</button></form>
+   <p class="small" style="margin:6px 0 0">ใช้ได้กับลิงก์ที่เป็นไฟล์เสียงตรง ๆ และเว็บต้นทางยอมให้โหลด (ลิงก์ YouTube/Spotify ใช้ไม่ได้)</p></details>
+  <button class="btn pri" id="imFile" style="width:100%;text-align:left;display:flex;gap:12px;align-items:center;margin-top:10px">${ICO_F}<span><b>ไฟล์เพลง / วิดีโอ</b><br><span style="font-weight:400;font-size:13px;opacity:.9">จากแอปไฟล์ หรือคลังรูปภาพ (รวมคลิปบันทึกหน้าจอ)</span></span></button>
+  <button class="btn" id="imMic" style="width:100%;text-align:left;display:flex;gap:12px;align-items:center;margin-top:8px"><span style="color:var(--a2);display:flex">${ICO_M}</span><span><b>อัดเสียงผ่านไมค์</b><br><span style="font-weight:400;font-size:13px;color:var(--sub)">เปิดเพลงจากลำโพง/ทีวี/อีกเครื่อง แล้วให้แอปฟัง</span></span></button>
+  <h2 style="margin:18px 0 8px;font-size:16px">เปิดในแอปอื่น</h2>
   <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">${SRC.map((x,i)=>`<a class="btn" data-src="${i}" href="${x.u(lastQ)}" target="_blank" rel="noopener" style="text-decoration:none;color:var(--ink);text-align:center;display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px"><span style="width:28px;height:28px;border-radius:50%;background:${x.c};display:grid;place-items:center;color:#fff;font-size:13px">▶</span><span style="font-size:13px">${x.n}</span></a>`).join("")}</div>
   <details style="margin-top:12px"><summary class="small" style="font-weight:600;color:var(--ink);padding:6px 0">เอาเสียงจาก YouTube กลับมาแกะคอร์ดยังไง?</summary>
   <ol class="small" style="padding-left:20px;margin:6px 0 0">
@@ -550,13 +558,52 @@ function openImport(){openSheet(`<h2 style="margin:0 0 10px">นำเข้า�
    <li>กลับมาที่แอปนี้ กด ไฟล์เพลง / วิดีโอ → คลังรูปภาพ แล้วเลือกคลิปที่บันทึก</li></ol>
   <p class="small" style="margin:6px 0 0">Spotify และ Apple Music จะไม่มีเสียงในคลิปบันทึกหน้าจอ (ถูกป้องกันลิขสิทธิ์) ให้ใช้วิธีอัดผ่านไมค์แทน โดยเปิดเพลงจากอีกเครื่องหรือลำโพง</p></details>
   <button class="btn" data-close style="width:100%;margin-top:12px">ปิด</button>`);
-  $("#imFile").onclick=pick;$("#imMic").onclick=startRec;
-  $("#imQ").oninput=e=>{lastQ=e.target.value.trim();document.querySelectorAll("[data-src]").forEach(a=>a.href=SRC[+a.dataset.src].u(lastQ))}}
+  $("#imFile").onclick=pick;$("#imMic").onclick=()=>startRec();
+  $("#netQ").oninput=e=>{lastQ=e.target.value.trim();document.querySelectorAll("[data-src]").forEach(a=>a.href=SRC[+a.dataset.src].u(lastQ))};
+  $("#netF").onsubmit=e=>{e.preventDefault();$("#netQ").blur();netSearch()};
+  $("#urlF").onsubmit=e=>{e.preventDefault();const u=$("#urlQ").value.trim();if(u)loadUrl(u,decodeURIComponent(u.split("/").pop().split("?")[0]).replace(/\.[^.]+$/,"")||"เพลงจากลิงก์",null)};
+  $("#netRes").onclick=e=>{const pb=e.target.closest("[data-pv]"),ab=e.target.closest("[data-an]");if(pb)togglePv(+pb.dataset.pv);if(ab)analyzeNet(+ab.dataset.an)};
+  if(netResults.length)renderNet()}
+
+/* ---------- ค้นหาเพลงจากเน็ต (iTunes Search API, ตัวอย่าง 30 วิ) ---------- */
+const pv=new Audio();pv.preload="none";let pvIdx=-1;
+pv.onended=()=>{pvIdx=-1;paintPv()};
+function itunes(q){return new Promise((res,rej)=>{const cb="itcb"+Date.now()+Math.floor(Math.random()*1e4),sc=document.createElement("script");let done=false;
+  const end=()=>{done=true;try{delete window[cb]}catch(e){window[cb]=undefined}sc.remove()};
+  window[cb]=d=>{end();res((d&&d.results)||[])};
+  sc.onerror=()=>{if(!done){end();rej(new Error("net"))}};
+  setTimeout(()=>{if(!done){end();rej(new Error("timeout"))}},12000);
+  sc.src="https://itunes.apple.com/search?term="+encodeURIComponent(q)+"&country=th&media=music&entity=song&limit=20&callback="+cb;document.head.appendChild(sc)})}
+async function netSearch(){const q=$("#netQ").value.trim();if(!q)return;lastQ=q;const box=$("#netRes");box.innerHTML='<p class="small" style="text-align:center">กำลังค้นหา…</p>';
+  try{netResults=(await itunes(q)).filter(r=>r.previewUrl);if(!$("#netRes"))return;
+    if(!netResults.length){box.innerHTML='<p class="small" style="text-align:center">ไม่พบเพลง ลองพิมพ์ชื่อศิลปินด้วย หรือสะกดแบบอื่น</p>';return}renderNet()}
+  catch(e){if($("#netRes"))box.innerHTML='<p class="small notice" style="padding:8px 10px;background:var(--chip);border-radius:12px">ค้นหาไม่ได้ ตรวจว่าต่อเน็ตอยู่ และเปิดแอปจากลิงก์ GitHub (jaraspantong.github.io/songapp) เพราะลิงก์ Claude ต่อเน็ตภายนอกไม่ได้</p>'}}
+function renderNet(){const box=$("#netRes");if(!box)return;
+  box.innerHTML=`<div style="max-height:46vh;overflow-y:auto;margin:0 -4px 8px;padding:0 4px">${netResults.map((r,i)=>`<div class="row" style="gap:10px;padding:8px 0;border-top:1px solid var(--line)">
+   <img src="${esc((r.artworkUrl100||"").replace("100x100","120x120"))}" alt="" width="48" height="48" style="border-radius:10px;flex:none;background:var(--chip);object-fit:cover">
+   <div class="grow"><div style="font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.trackName||"")}</div><div class="small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.artistName||"")}</div></div>
+   <button class="btn sm" data-pv="${i}" aria-label="ฟังตัวอย่าง" style="width:40px;padding:0">▶</button>
+   <button class="btn sm pri" data-an="${i}">แกะคอร์ด</button></div>`).join("")}</div>`;paintPv()}
+function paintPv(){document.querySelectorAll("[data-pv]").forEach(b=>{const on=+b.dataset.pv===pvIdx&&!pv.paused;b.textContent=on?"❚❚":"▶";b.setAttribute("aria-label",on?"หยุด":"ฟังตัวอย่าง")})}
+function togglePv(i){if(pvIdx===i&&!pv.paused){pv.pause();pvIdx=-1;paintPv();return}au.pause();pv.src=netResults[i].previewUrl;pvIdx=i;pv.play().then(paintPv).catch(()=>{pvIdx=-1;paintPv()});paintPv()}
+async function loadUrl(url,title,meta){pv.pause();pvIdx=-1;closeSheet();overlay("กำลังโหลดเพลง…",0.02);
+  try{const resp=await fetch(url,{mode:"cors"});if(!resp.ok)throw new Error("HTTP "+resp.status);
+    const ab=await resp.arrayBuffer();overlay("กำลังอ่านเพลง…",0.04);const buf=await decode(ab.slice(0));
+    await processAudio(buf,title,new Blob([ab],{type:resp.headers.get("content-type")||"audio/mp4"}),meta)}
+  catch(err){$("#over").classList.remove("on");
+    const viaMic=meta&&meta.preview;
+    openSheet(`<h2 style="margin:0 0 6px">โหลดเสียงตรง ๆ ไม่ได้</h2><p class="sub">เว็บต้นทางไม่ยอมให้แอปอ่านไฟล์เสียงนี้${viaMic?" แต่ยังแกะได้: แอปจะเปิดเพลงตัวอย่างออกลำโพง แล้วฟังผ่านไมค์ของเครื่องเอง (30 วินาที) เปิดเสียงให้ดัง และอยู่ในที่เงียบ":" ลองดาวน์โหลดไฟล์ลงเครื่องแล้วนำเข้าทางไฟล์เพลง หรือเปิดเพลงแล้วอัดผ่านไมค์"}</p>
+     ${viaMic?'<button class="btn pri" id="viaMic" style="width:100%;margin-top:10px">เปิดเพลงแล้วอัดผ่านไมค์</button>':""}<button class="btn" data-close style="width:100%;margin-top:8px">ปิด</button>`);
+    if(viaMic)$("#viaMic").onclick=()=>recPreview(meta.preview,title)}}
+function analyzeNet(i){const r=netResults[i];loadUrl(r.previewUrl,(r.trackName||"เพลง")+" – "+(r.artistName||"")+" (30 วิ)",{link:r.trackViewUrl||"",preview:r.previewUrl,art:r.artworkUrl100||""})}
+async function recPreview(url,title){pv.src=url;pv.currentTime=0;const p=pv.play();closeSheet();
+  await startRec({title:title,auto:true});if(!REC.on){pv.pause();return}
+  try{await p}catch(e){}pv.currentTime=0;pv.play().catch(()=>{});pv.onended=()=>{pvIdx=-1;paintPv();if(REC.on)finishRec()}}
 
 /* ---------- อัดเสียงผ่านไมค์ ---------- */
-const REC={on:false,chunks:[],len:0,stream:null,sp:null,t0:0,timer:0,peak:0};
+const REC={on:false,chunks:[],len:0,stream:null,sp:null,t0:0,timer:0,peak:0,title:null};
 const REC_MAX=6*60;
-async function startRec(){const a=ac();
+async function startRec(opt){opt=opt||{};const a=ac();REC.title=opt.title||null;
   try{if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw 0;
     REC.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})}
   catch(e){openSheet(`<h2 style="margin:0 0 6px">ใช้ไมค์ไม่ได้</h2><p class="sub">หน้านี้ไม่ได้รับสิทธิ์ไมโครโฟน ถ้าเปิดผ่านลิงก์ Claude ให้เปิดจากลิงก์ GitHub Pages ของคุณแทน หรือไปที่ ตั้งค่า → Safari → ไมโครโฟน แล้วเลือก "ถาม" หรือ "อนุญาต"</p><button class="btn pri" data-close style="width:100%;margin-top:10px">ตกลง</button>`);return}
@@ -564,21 +611,21 @@ async function startRec(){const a=ac();
   REC.chunks=[];REC.len=0;REC.peak=0;REC.on=true;REC.sp=sp;REC.t0=performance.now();
   sp.onaudioprocess=e=>{if(!REC.on)return;const d=e.inputBuffer.getChannelData(0);REC.chunks.push(new Float32Array(d));REC.len+=d.length;let p=0;for(let i=0;i<d.length;i+=16)p=Math.max(p,Math.abs(d[i]));REC.peak=Math.max(p,REC.peak*0.85)};
   src.connect(sp);sp.connect(mute);mute.connect(a.destination);
-  openSheet(`<h2 style="margin:0 0 4px">กำลังฟังเพลง…</h2><p class="sub" style="margin:0 0 14px">วางมือถือใกล้ลำโพง อัดอย่างน้อย 20 วินาที (สูงสุด 6 นาที)</p>
+  openSheet(`<h2 style="margin:0 0 4px">กำลังฟังเพลง…</h2><p class="sub" style="margin:0 0 14px">${opt.auto?"กำลังเล่นเพลงตัวอย่างและฟังผ่านไมค์ จะหยุดเองเมื่อเพลงจบ":"วางมือถือใกล้ลำโพง อัดอย่างน้อย 20 วินาที (สูงสุด 6 นาที)"}</p>
    <div class="big grad" id="recT" style="font-size:56px;text-align:center;font-variant-numeric:tabular-nums">0:00</div>
    <div style="height:10px;border-radius:5px;background:var(--chip);overflow:hidden;margin:12px 0 4px"><div id="recL" style="height:100%;width:0;background:var(--g);transition:width .1s"></div></div>
    <p class="small" id="recH" style="text-align:center;margin:0 0 14px">ระดับเสียง</p>
    <div class="row"><button class="btn grow" id="recX">ยกเลิก</button><button class="btn pri grow" id="recS">หยุด แล้วแกะคอร์ด</button></div>`);
-  $("#recX").onclick=()=>{stopRec();closeSheet()};$("#recS").onclick=finishRec;
+  $("#recX").onclick=()=>{stopRec();pv.pause();closeSheet()};$("#recS").onclick=finishRec;
   REC.timer=setInterval(()=>{const t=(performance.now()-REC.t0)/1000;if($("#recT"))$("#recT").textContent=fmt(t);
     if($("#recL"))$("#recL").style.width=Math.min(100,REC.peak*140)+"%";if($("#recH"))$("#recH").textContent=REC.peak<0.02?"เสียงเบามาก ลองขยับเข้าใกล้ลำโพง":"ระดับเสียงดี";
     if(t>=REC_MAX)finishRec()},100)}
 function stopRec(){REC.on=false;clearInterval(REC.timer);try{REC.sp&&REC.sp.disconnect()}catch(e){}if(REC.stream){REC.stream.getTracks().forEach(t=>t.stop());REC.stream=null}}
-async function finishRec(){if(!REC.on)return;const a=ac(),sr=a.sampleRate;stopRec();closeSheet();
+async function finishRec(){if(!REC.on)return;pv.pause();const a=ac(),sr=a.sampleRate;stopRec();closeSheet();
   try{if(REC.len<sr*3)throw new Error("อัดสั้นเกินไป (ต้องยาวกว่า 3 วินาที)");
     overlay("กำลังเตรียมเสียงที่อัด…",0.02);await sleep(30);
     const buf=a.createBuffer(1,REC.len,sr),ch0=buf.getChannelData(0);let o=0;REC.chunks.forEach(c=>{ch0.set(c,o);o+=c.length});REC.chunks=[];
-    const d=new Date();await processAudio(buf,"อัดเสียง "+d.getDate()+"/"+(d.getMonth()+1)+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"),null)}
+    const d=new Date();if(REC.title){await processAudio(buf,REC.title,null);return}await processAudio(buf,"อัดเสียง "+d.getDate()+"/"+(d.getMonth()+1)+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"),null)}
   catch(err){errSheet(err)}}
 
 /* ---------- รายละเอียดเพลง ---------- */
@@ -590,7 +637,7 @@ function leaveSong(){au.pause();cancelAnimationFrame(raf)}
 function idxAt(t){const c=openSong.chords;let lo=0,hi=c.length-1,a=-1;while(lo<=hi){const m=(lo+hi)>>1;if(c[m].s<=t){a=m;lo=m+1}else hi=m-1}return a}
 function renderSong(){const s=openSong,dk=kT(s.key,semi),fl=kFlats(dk),cp=capoSuggest(chordWeights(s).map(x=>({c:cT(x.c,semi),w:x.w})));
   $("#v-song").innerHTML=`<div class="top"><button class="back" id="bk">‹ กลับ</button><div class="ttl grow">${esc(s.title)}</div></div>
-  <div class="card row">${ring(s.conf,78,8,`<span class="big" style="font-size:22px">${esc(kShort(dk))}</span>`)}<div class="grow"><div style="font-weight:600">คีย์ ${esc(kThai(dk))}</div>${s.alt?`<div class="small">หรืออาจเป็น ${esc(kThai(kT(s.alt,semi)))}</div>`:""}<div class="small">${Math.round(s.bpm)} BPM · ${cp.capo?"คาโป้ช่อง "+cp.capo:"ไม่ต้องใช้คาโป้"}</div></div><button class="btn sm" id="toKey">คอร์ดในคีย์</button></div>
+  <div class="card row">${ring(s.conf,78,8,`<span class="big" style="font-size:22px">${esc(kShort(dk))}</span>`)}<div class="grow"><div style="font-weight:600">คีย์ ${esc(kThai(dk))}</div>${s.alt?`<div class="small">หรืออาจเป็น ${esc(kThai(kT(s.alt,semi)))}</div>`:""}<div class="small">${Math.round(s.bpm)} BPM · ${cp.capo?"คาโป้ช่อง "+cp.capo:"ไม่ต้องใช้คาโป้"}</div>${s.link&&/^https:\/\//.test(s.link)?`<a class="small" href="${esc(s.link)}" target="_blank" rel="noopener" style="color:var(--a2);font-weight:600">ฟังเต็มเพลงใน Apple Music ›</a>`:""}</div><button class="btn sm" id="toKey">คอร์ดในคีย์</button></div>
   <div class="card now"><div class="grow"><div class="small">ตอนนี้</div><div class="big grad cur" id="cur">–</div><div class="sub" style="font-weight:600;font-size:17px" id="nxt">ถัดไป: –</div></div><div id="curD" style="width:104px;flex:none"></div></div>
   <div class="tl" id="tl">${s.chords.map((x,i)=>`<button class="cc" data-i="${i}">${esc(cName(cT(x.c,semi),fl))}${x.c&&!kCommon(s.key,x.c)?'<span class="dot"></span>':""}</button>`).join("")}</div>
   <p class="small" style="margin:-4px 4px 10px">แตะคอร์ดเพื่อกระโดดไปช่วงนั้น · กดค้างเพื่อแก้คอร์ด</p>
