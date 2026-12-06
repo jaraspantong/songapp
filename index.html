@@ -513,7 +513,10 @@ function getWorker(){if(worker!==null)return worker;try{const src=$("#core").tex
 function runAnalysis(x,sr,onP){return new Promise((res,rej)=>{const w=getWorker();
   if(w){w.onmessage=e=>{const d=e.data;if(d.t==="p")onP(d.m,d.p);else if(d.t==="d")res(d.r);else rej(new Error(d.m))};w.onerror=e=>{worker=false;rej(e)};w.postMessage({x:x,sr:sr},[x.buffer])}
   else setTimeout(()=>{try{res(analyze(x,sr,onP))}catch(e){rej(e)}},30)})}
-function errSheet(err){$("#over").classList.remove("on");openSheet(`<h2 style="margin:0 0 6px">วิเคราะห์ไม่สำเร็จ</h2><p class="sub">${esc(err&&err.message?err.message:"อ่านไฟล์นี้ไม่ได้")}. ลองไฟล์ .mp3 .m4a .wav หรือวิดีโอ .mp4/.mov (เพลงจาก Apple Music/Spotify ที่ดาวน์โหลดไว้ในแอปใช้ไม่ได้)</p><button class="btn pri" data-close style="width:100%;margin-top:10px">ตกลง</button>`)}
+const APP_VER="v4";
+function errSheet(err,f){$("#over").classList.remove("on");const msg=err&&err.message?err.message:"อ่านไฟล์นี้ไม่ได้";
+  const det=[APP_VER,f?f.name:"",f?(f.type||"ไม่ทราบชนิด"):"",f?(f.size/1e6).toFixed(1)+" MB":"",err&&err.name?err.name:""].filter(Boolean).join(" · ");
+  openSheet(`<h2 style="margin:0 0 6px">วิเคราะห์ไม่สำเร็จ</h2><p class="sub">${esc(msg)}</p><p class="small" style="margin:6px 0 0">ใช้ได้กับ .mp3 .m4a .wav และวิดีโอ .mp4/.mov เพลงที่ดาวน์โหลดในแอป Apple Music/Spotify ใช้ไม่ได้</p><p class="small" style="margin:8px 0 0;opacity:.6">${esc(det)}</p><button class="btn pri" data-close style="width:100%;margin-top:10px">ตกลง</button>`)}
 function wavBlob(x,sr){const n=x.length,b=new ArrayBuffer(44+n*2),v=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};
   w(0,"RIFF");v.setUint32(4,36+n*2,true);w(8,"WAVEfmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,"data");v.setUint32(40,n*2,true);
   let pk=0;for(let i=0;i<n;i++)pk=Math.max(pk,Math.abs(x[i]));const g=pk>0?0.95/pk:1;
@@ -534,13 +537,13 @@ $("#file").onchange=async e=>{const f=e.target.files[0];if(!f)return;closeSheet(
   let buf=null;
   try{if(isVid&&(f.size>60e6||window.__forceCapture))throw new Error("big");
     overlay("กำลังอ่านไฟล์เพลง…",0.02);await sleep(30);buf=await decode(await f.arrayBuffer())}
-  catch(err){$("#over").classList.remove("on");if(isVid){videoSheet(f,title);return}errSheet(err);return}
-  try{await processAudio(buf,title,isVid?null:f)}catch(err){errSheet(err)}};
+  catch(err){$("#over").classList.remove("on");videoSheet(f,title);return}
+  try{await processAudio(buf,title,isVid?null:f)}catch(err){errSheet(err,f)}};
 
 /* ---------- วิดีโอที่อ่านตรงไม่ได้: เล่นเบื้องหลังแล้วเก็บเสียง ---------- */
 const CAP_RATE=2;
 function videoSheet(f,title){const min=Math.max(1,Math.round(f.size/1e6/60));
-  openSheet(`<h2 style="margin:0 0 6px">อ่านเสียงจากวิดีโอ</h2><p class="sub">คลิปนี้ต้องให้แอปเล่นเบื้องหลังเพื่อเก็บเสียง (เร็ว 2 เท่า) ใช้เวลาประมาณครึ่งหนึ่งของความยาวคลิป ระหว่างนี้อย่าล็อกจอหรือสลับแอป</p>
+  openSheet(`<h2 style="margin:0 0 6px">อ่านเสียงแบบเล่นเบื้องหลัง</h2><p class="sub">ไฟล์นี้อ่านตรง ๆ ไม่ได้ ต้องให้แอปเล่นเบื้องหลังเพื่อเก็บเสียง (เร็ว 2 เท่า) ใช้เวลาประมาณครึ่งหนึ่งของความยาวคลิป ระหว่างนี้อย่าล็อกจอหรือสลับแอป</p>
    <p class="small" style="margin:8px 0 0">${esc(f.name)} · ${(f.size/1e6).toFixed(0)} MB</p>
    <button class="btn pri" id="capGo" style="width:100%;margin-top:12px">เริ่มอ่านเสียง</button><button class="btn" data-close style="width:100%;margin-top:8px">ยกเลิก</button>`);
   $("#capGo").onclick=()=>{closeSheet();captureVideo(f,title)}}
@@ -578,7 +581,7 @@ async function captureVideo(f,title){const a=ac(),url=URL.createObjectURL(f),el=
     if(pk<0.001)throw new Error("คลิปนี้ไม่มีเสียง (บันทึกหน้าจอจาก Spotify/Apple Music จะไม่มีเสียง ให้ใช้ YouTube)");
     const buf=a.createBuffer(1,len,a.sampleRate/CAP_RATE),d0=buf.getChannelData(0);let o=0;for(const c of chunks){d0.set(c,o);o+=c.length}
     await processAudio(buf,title,null)}
-  catch(err){cleanup();const x=$("#capX");if(x)x.remove();errSheet(err)}}
+  catch(err){cleanup();const x=$("#capX");if(x)x.remove();errSheet(err,f)}}
 
 /* ---------- หน้านำเข้าเพลง ---------- */
 const SRC=[{n:"YouTube",c:"#ff0000",u:q=>q?"https://www.youtube.com/results?search_query="+encodeURIComponent(q):"https://www.youtube.com/"},
@@ -605,7 +608,7 @@ function openImport(){openSheet(`<h2 style="margin:0 0 10px">นำเข้า�
    <li>เปิดเพลงใน YouTube ให้เล่นจนจบท่อนที่ต้องการ แล้วกดหยุดบันทึก</li>
    <li>กลับมาที่แอปนี้ กด ไฟล์เพลง / วิดีโอ → คลังรูปภาพ แล้วเลือกคลิปที่บันทึก</li></ol>
   <p class="small" style="margin:6px 0 0">Spotify และ Apple Music จะไม่มีเสียงในคลิปบันทึกหน้าจอ (ถูกป้องกันลิขสิทธิ์) ให้ใช้วิธีอัดผ่านไมค์แทน โดยเปิดเพลงจากอีกเครื่องหรือลำโพง</p></details>
-  <button class="btn" data-close style="width:100%;margin-top:12px">ปิด</button><p class="small" style="text-align:center;margin:10px 0 0;opacity:.6">เวอร์ชัน 6 ธ.ค. 2569 (3)</p>`);
+  <button class="btn" data-close style="width:100%;margin-top:12px">ปิด</button><p class="small" style="text-align:center;margin:10px 0 0;opacity:.6">เวอร์ชัน 6 ธ.ค. 2569 (4)</p>`);
   $("#imFile").onclick=pick;$("#imMic").onclick=()=>startRec();
   $("#netQ").oninput=e=>{lastQ=e.target.value.trim();document.querySelectorAll("[data-src]").forEach(a=>a.href=SRC[+a.dataset.src].u(lastQ))};
   $("#netF").onsubmit=e=>{e.preventDefault();$("#netQ").blur();netSearch()};
