@@ -529,11 +529,56 @@ async function processAudio(buf,title,blob,extra){
   const s={id:"s"+Date.now().toString(36),title:title,created:Date.now(),dur:r.dur,key:r.key,conf:r.conf,alt:r.alt,bpm:r.bpm,chords:r.chords,blob:blob,type:blob.type};Object.assign(s,extra||{});
   await dbPut(s);songs.unshift(s);$("#over").classList.remove("on");openSongView(s)}
 $("#file").onchange=async e=>{const f=e.target.files[0];if(!f)return;closeSheet();
-  try{overlay("กำลังอ่านไฟล์เพลง…",0.02);await sleep(30);const ab=await f.arrayBuffer(),buf=await decode(ab.slice(0));
-    const isVid=/^video\//.test(f.type)||/\.(mp4|mov|m4v)$/i.test(f.name);
-    let title=f.name.replace(/\.[^.]+$/,"");if(pendingFull&&Date.now()-pendingFull.t<3600e3){title=pendingFull.title;pendingFull=null}
-    await processAudio(buf,title,isVid?null:f)}
-  catch(err){errSheet(err)}};
+  const isVid=/^video\//.test(f.type)||/\.(mp4|mov|m4v|3gp)$/i.test(f.name);
+  let title=f.name.replace(/\.[^.]+$/,"");if(pendingFull&&Date.now()-pendingFull.t<3600e3){title=pendingFull.title;pendingFull=null}
+  let buf=null;
+  try{if(isVid&&(f.size>60e6||window.__forceCapture))throw new Error("big");
+    overlay("กำลังอ่านไฟล์เพลง…",0.02);await sleep(30);buf=await decode(await f.arrayBuffer())}
+  catch(err){$("#over").classList.remove("on");if(isVid){videoSheet(f,title);return}errSheet(err);return}
+  try{await processAudio(buf,title,isVid?null:f)}catch(err){errSheet(err)}};
+
+/* ---------- วิดีโอที่อ่านตรงไม่ได้: เล่นเบื้องหลังแล้วเก็บเสียง ---------- */
+const CAP_RATE=2;
+function videoSheet(f,title){const min=Math.max(1,Math.round(f.size/1e6/60));
+  openSheet(`<h2 style="margin:0 0 6px">อ่านเสียงจากวิดีโอ</h2><p class="sub">คลิปนี้ต้องให้แอปเล่นเบื้องหลังเพื่อเก็บเสียง (เร็ว 2 เท่า) ใช้เวลาประมาณครึ่งหนึ่งของความยาวคลิป ระหว่างนี้อย่าล็อกจอหรือสลับแอป</p>
+   <p class="small" style="margin:8px 0 0">${esc(f.name)} · ${(f.size/1e6).toFixed(0)} MB</p>
+   <button class="btn pri" id="capGo" style="width:100%;margin-top:12px">เริ่มอ่านเสียง</button><button class="btn" data-close style="width:100%;margin-top:8px">ยกเลิก</button>`);
+  $("#capGo").onclick=()=>{closeSheet();captureVideo(f,title)}}
+let capCancel=null;
+async function captureVideo(f,title){const a=ac(),url=URL.createObjectURL(f),el=document.createElement("video");
+  el.setAttribute("playsinline","");el.playsInline=true;el.preload="auto";el.src=url;
+  el.style.cssText="position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none";document.body.appendChild(el);
+  let wl=null;try{if(navigator.wakeLock)wl=await navigator.wakeLock.request("screen")}catch(e){}
+  const chunks=[];let len=0,src=null,sp=null,cancelled=false;
+  const cleanup=()=>{try{sp&&sp.disconnect();src&&src.disconnect()}catch(e){}el.pause();el.remove();URL.revokeObjectURL(url);try{wl&&wl.release()}catch(e){}capCancel=null};
+  try{
+    overlay("กำลังเปิดวิดีโอ…",0.01);
+    const playing=el.play();   // เรียกทันทีจากการแตะ (iPhone ต้องมีการแตะก่อนเล่นเสียง)
+    await new Promise((res,rej)=>{if(el.readyState>=1)return res();el.onloadedmetadata=res;el.onerror=()=>rej(new Error("เปิดวิดีโอนี้ไม่ได้"))});
+    el.pause();el.currentTime=0;
+    el.playbackRate=CAP_RATE;el.preservesPitch=false;el.webkitPreservesPitch=false;el.mozPreservesPitch=false;
+    src=a.createMediaElementSource(el);sp=a.createScriptProcessor(4096,2,1);const g=a.createGain();g.gain.value=0;
+    sp.onaudioprocess=e=>{if(el.paused||el.ended)return;const ib=e.inputBuffer,n=ib.length,ch=ib.numberOfChannels,o=new Float32Array(n);
+      for(let c=0;c<ch;c++){const d=ib.getChannelData(c);for(let i=0;i<n;i++)o[i]+=d[i]/ch}chunks.push(o);len+=n};
+    src.connect(sp);sp.connect(g);g.connect(a.destination);
+    try{await playing}catch(e){}
+    await el.play();
+    const dur=el.duration||0;
+    capCancel=()=>{cancelled=true;el.pause()};
+    $("#over").insertAdjacentHTML("beforeend",'<button class="btn" id="capX" style="margin-top:18px">ยกเลิก</button>');$("#capX").onclick=()=>capCancel&&capCancel();
+    await new Promise(res=>{const t=setInterval(()=>{const p=dur?Math.min(1,el.currentTime/dur):0;
+      if(!cancelled)overlay("กำลังอ่านเสียงจากวิดีโอ… (อย่าล็อกจอ)",0.02+0.9*p);
+      if(cancelled||el.ended||(dur&&el.currentTime>=dur-0.05)){clearInterval(t);res()}
+      else if(el.paused&&!cancelled)el.play().catch(()=>{})},250)});
+    const capX=$("#capX");if(capX)capX.remove();
+    cleanup();
+    if(cancelled){$("#over").classList.remove("on");return}
+    if(len<a.sampleRate)throw new Error("ไม่ได้ยินเสียงในวิดีโอ (คลิปอาจไม่มีเสียง เช่น บันทึกจาก Spotify/Apple Music)");
+    let pk=0;for(const c of chunks)for(let i=0;i<c.length;i+=64)pk=Math.max(pk,Math.abs(c[i]));
+    if(pk<0.001)throw new Error("คลิปนี้ไม่มีเสียง (บันทึกหน้าจอจาก Spotify/Apple Music จะไม่มีเสียง ให้ใช้ YouTube)");
+    const buf=a.createBuffer(1,len,a.sampleRate/CAP_RATE),d0=buf.getChannelData(0);let o=0;for(const c of chunks){d0.set(c,o);o+=c.length}
+    await processAudio(buf,title,null)}
+  catch(err){cleanup();const x=$("#capX");if(x)x.remove();errSheet(err)}}
 
 /* ---------- หน้านำเข้าเพลง ---------- */
 const SRC=[{n:"YouTube",c:"#ff0000",u:q=>q?"https://www.youtube.com/results?search_query="+encodeURIComponent(q):"https://www.youtube.com/"},
@@ -560,7 +605,7 @@ function openImport(){openSheet(`<h2 style="margin:0 0 10px">นำเข้า�
    <li>เปิดเพลงใน YouTube ให้เล่นจนจบท่อนที่ต้องการ แล้วกดหยุดบันทึก</li>
    <li>กลับมาที่แอปนี้ กด ไฟล์เพลง / วิดีโอ → คลังรูปภาพ แล้วเลือกคลิปที่บันทึก</li></ol>
   <p class="small" style="margin:6px 0 0">Spotify และ Apple Music จะไม่มีเสียงในคลิปบันทึกหน้าจอ (ถูกป้องกันลิขสิทธิ์) ให้ใช้วิธีอัดผ่านไมค์แทน โดยเปิดเพลงจากอีกเครื่องหรือลำโพง</p></details>
-  <button class="btn" data-close style="width:100%;margin-top:12px">ปิด</button><p class="small" style="text-align:center;margin:10px 0 0;opacity:.6">เวอร์ชัน 6 ธ.ค. 2569 (2)</p>`);
+  <button class="btn" data-close style="width:100%;margin-top:12px">ปิด</button><p class="small" style="text-align:center;margin:10px 0 0;opacity:.6">เวอร์ชัน 6 ธ.ค. 2569 (3)</p>`);
   $("#imFile").onclick=pick;$("#imMic").onclick=()=>startRec();
   $("#netQ").oninput=e=>{lastQ=e.target.value.trim();document.querySelectorAll("[data-src]").forEach(a=>a.href=SRC[+a.dataset.src].u(lastQ))};
   $("#netF").onsubmit=e=>{e.preventDefault();$("#netQ").blur();netSearch()};
