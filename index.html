@@ -529,7 +529,10 @@ async function processAudio(buf,title,blob,extra){
   const s={id:"s"+Date.now().toString(36),title:title,created:Date.now(),dur:r.dur,key:r.key,conf:r.conf,alt:r.alt,bpm:r.bpm,chords:r.chords,blob:blob,type:blob.type};Object.assign(s,extra||{});
   await dbPut(s);songs.unshift(s);$("#over").classList.remove("on");openSongView(s)}
 $("#file").onchange=async e=>{const f=e.target.files[0];if(!f)return;closeSheet();
-  try{overlay("กำลังอ่านไฟล์เพลง…",0.02);await sleep(30);const ab=await f.arrayBuffer(),buf=await decode(ab.slice(0));await processAudio(buf,f.name.replace(/\.[^.]+$/,""),f)}
+  try{overlay("กำลังอ่านไฟล์เพลง…",0.02);await sleep(30);const ab=await f.arrayBuffer(),buf=await decode(ab.slice(0));
+    const isVid=/^video\//.test(f.type)||/\.(mp4|mov|m4v)$/i.test(f.name);
+    let title=f.name.replace(/\.[^.]+$/,"");if(pendingFull&&Date.now()-pendingFull.t<3600e3){title=pendingFull.title;pendingFull=null}
+    await processAudio(buf,title,isVid?null:f)}
   catch(err){errSheet(err)}};
 
 /* ---------- หน้านำเข้าเพลง ---------- */
@@ -557,12 +560,12 @@ function openImport(){openSheet(`<h2 style="margin:0 0 10px">นำเข้า�
    <li>เปิดเพลงใน YouTube ให้เล่นจนจบท่อนที่ต้องการ แล้วกดหยุดบันทึก</li>
    <li>กลับมาที่แอปนี้ กด ไฟล์เพลง / วิดีโอ → คลังรูปภาพ แล้วเลือกคลิปที่บันทึก</li></ol>
   <p class="small" style="margin:6px 0 0">Spotify และ Apple Music จะไม่มีเสียงในคลิปบันทึกหน้าจอ (ถูกป้องกันลิขสิทธิ์) ให้ใช้วิธีอัดผ่านไมค์แทน โดยเปิดเพลงจากอีกเครื่องหรือลำโพง</p></details>
-  <button class="btn" data-close style="width:100%;margin-top:12px">ปิด</button><p class="small" style="text-align:center;margin:10px 0 0;opacity:.6">เวอร์ชัน 6 ธ.ค. 2569</p>`);
+  <button class="btn" data-close style="width:100%;margin-top:12px">ปิด</button><p class="small" style="text-align:center;margin:10px 0 0;opacity:.6">เวอร์ชัน 6 ธ.ค. 2569 (2)</p>`);
   $("#imFile").onclick=pick;$("#imMic").onclick=()=>startRec();
   $("#netQ").oninput=e=>{lastQ=e.target.value.trim();document.querySelectorAll("[data-src]").forEach(a=>a.href=SRC[+a.dataset.src].u(lastQ))};
   $("#netF").onsubmit=e=>{e.preventDefault();$("#netQ").blur();netSearch()};
   $("#urlF").onsubmit=e=>{e.preventDefault();const u=$("#urlQ").value.trim();if(u)loadUrl(u,decodeURIComponent(u.split("/").pop().split("?")[0]).replace(/\.[^.]+$/,"")||"เพลงจากลิงก์",null)};
-  $("#netRes").onclick=e=>{const pb=e.target.closest("[data-pv]"),ab=e.target.closest("[data-an]");if(pb)togglePv(+pb.dataset.pv);if(ab)analyzeNet(+ab.dataset.an)};
+  $("#netRes").onclick=e=>{const pb=e.target.closest("[data-pv]"),ab=e.target.closest("[data-an]"),fb=e.target.closest("[data-full]");if(pb)togglePv(+pb.dataset.pv);if(ab)analyzeNet(+ab.dataset.an);if(fb){const r=netResults[+fb.dataset.full];fullGuide(r.title,r.artist)}};
   if(netResults.length)renderNet()}
 
 /* ---------- ค้นหาเพลงจากเน็ต (iTunes Search API, ตัวอย่าง 30 วิ) ---------- */
@@ -596,7 +599,7 @@ function renderNet(){const box=$("#netRes");if(!box)return;
    <img src="${esc(r.art)}" alt="" width="48" height="48" style="border-radius:10px;flex:none;background:var(--chip);object-fit:cover">
    <div class="grow"><div style="font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.title)}</div><div class="small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.artist)} · ${esc(r.src)}</div></div>
    <button class="btn sm" data-pv="${i}" aria-label="ฟังตัวอย่าง" style="width:40px;padding:0">▶</button>
-   <button class="btn sm pri" data-an="${i}">แกะคอร์ด</button></div>`).join("")}</div>`;paintPv()}
+   <div style="display:flex;flex-direction:column;gap:4px"><button class="btn sm pri" data-an="${i}">30 วิ</button><button class="btn sm" data-full="${i}">ทั้งเพลง</button></div></div>`).join("")}</div>`;paintPv()}
 function paintPv(){document.querySelectorAll("[data-pv]").forEach(b=>{const on=+b.dataset.pv===pvIdx&&!pv.paused;b.textContent=on?"❚❚":"▶";b.setAttribute("aria-label",on?"หยุด":"ฟังตัวอย่าง")})}
 function togglePv(i){if(pvIdx===i&&!pv.paused){pv.pause();pvIdx=-1;paintPv();return}au.pause();pv.src=netResults[i].preview;pvIdx=i;pv.play().then(paintPv).catch(()=>{pvIdx=-1;paintPv()});paintPv()}
 async function loadUrl(url,title,meta){pv.pause();pvIdx=-1;closeSheet();overlay("กำลังโหลดเพลง…",0.02);
@@ -612,6 +615,23 @@ function analyzeNet(i){const r=netResults[i];loadUrl(r.preview,(r.title||"เพ
 async function recPreview(url,title){pv.src=url;pv.currentTime=0;const p=pv.play();closeSheet();
   await startRec({title:title,auto:true});if(!REC.on){pv.pause();return}
   try{await p}catch(e){}pv.currentTime=0;pv.play().catch(()=>{});pv.onended=()=>{pvIdx=-1;paintPv();if(REC.on)finishRec()}}
+
+/* ---------- ทั้งเพลง: บันทึกหน้าจอ YouTube ---------- */
+let pendingFull=null;
+function fullGuide(title,artist){pv.pause();pvIdx=-1;const name=artist?title+" – "+artist:title;pendingFull={title:name,t:Date.now()};
+  const q=(title+" "+(artist||"")).trim();
+  openSheet(`<h2 style="margin:0 0 4px">แกะทั้งเพลง</h2><p class="sub" style="margin:0 0 12px">${esc(name)}</p>
+   <ol style="padding-left:22px;margin:0 0 14px;line-height:1.55">
+    <li>กด <b>เปิด YouTube</b> แล้วเลือกคลิปเพลงนี้ (ยังไม่ต้องกดเล่น)</li>
+    <li>ปัดลงจากมุมขวาบนเปิด <b>ศูนย์ควบคุม</b> แล้วกดปุ่ม <b>บันทึกหน้าจอ ⏺</b> รอนับ 3-2-1</li>
+    <li>กลับไปกด <b>เล่น</b> ปล่อยจนจบเพลง (เปิดโหมด <b>ห้ามรบกวน</b> ไว้กันเสียงแจ้งเตือนติดเข้าไป)</li>
+    <li>แตะ <b>แถบแดง</b> มุมบนซ้าย แล้วกด <b>หยุด</b> คลิปจะไปอยู่ในแอปรูปภาพ</li>
+    <li>กลับมาแอปนี้ กด <b>เลือกคลิปที่บันทึก</b> → คลังรูปภาพ แอปจะตั้งชื่อเพลงให้เอง</li></ol>
+   <a class="btn pri" href="https://www.youtube.com/results?search_query=${encodeURIComponent(q)}" target="_blank" rel="noopener" style="display:block;text-align:center;text-decoration:none;color:#fff">เปิด YouTube</a>
+   <button class="btn" id="fgPick" style="width:100%;margin-top:8px">เลือกคลิปที่บันทึก</button>
+   <p class="small" style="margin:10px 0 0">ใช้ได้กับ YouTube เท่านั้น Spotify และ Apple Music จะได้คลิปที่ไม่มีเสียง ถ้าฟังจากแอปพวกนั้น ให้เปิดเพลงจากอีกเครื่องแล้วใช้ "อัดเสียงผ่านไมค์"</p>
+   <button class="btn" data-close style="width:100%;margin-top:10px">ปิด</button>`);
+  $("#fgPick").onclick=pick}
 
 /* ---------- อัดเสียงผ่านไมค์ ---------- */
 const REC={on:false,chunks:[],len:0,stream:null,sp:null,t0:0,timer:0,peak:0,title:null};
@@ -651,6 +671,7 @@ function idxAt(t){const c=openSong.chords;let lo=0,hi=c.length-1,a=-1;while(lo<=
 function renderSong(){const s=openSong,dk=kT(s.key,semi),fl=kFlats(dk),cp=capoSuggest(chordWeights(s).map(x=>({c:cT(x.c,semi),w:x.w})));
   $("#v-song").innerHTML=`<div class="top"><button class="back" id="bk">‹ กลับ</button><div class="ttl grow">${esc(s.title)}</div></div>
   <div class="card row">${ring(s.conf,78,8,`<span class="big" style="font-size:22px">${esc(kShort(dk))}</span>`)}<div class="grow"><div style="font-weight:600">คีย์ ${esc(kThai(dk))}</div>${s.alt?`<div class="small">หรืออาจเป็น ${esc(kThai(kT(s.alt,semi)))}</div>`:""}<div class="small">${Math.round(s.bpm)} BPM · ${cp.capo?"คาโป้ช่อง "+cp.capo:"ไม่ต้องใช้คาโป้"}</div>${s.link&&/^https:\/\//.test(s.link)?`<a class="small" href="${esc(s.link)}" target="_blank" rel="noopener" style="color:var(--a2);font-weight:600">ฟังเต็มเพลงใน ${esc(s.linkSrc||"Apple Music")} ›</a>`:""}</div><button class="btn sm" id="toKey">คอร์ดในคีย์</button></div>
+  ${s.preview?`<div class="card row" style="padding:12px 14px"><div class="grow small">เพลงนี้เป็นตัวอย่าง 30 วินาที</div><button class="btn sm pri" id="toFull">แกะทั้งเพลง</button></div>`:""}
   <div class="card now"><div class="grow"><div class="small">ตอนนี้</div><div class="big grad cur" id="cur">–</div><div class="sub" style="font-weight:600;font-size:17px" id="nxt">ถัดไป: –</div></div><div id="curD" style="width:104px;flex:none"></div></div>
   <div class="tl" id="tl">${s.chords.map((x,i)=>`<button class="cc" data-i="${i}">${esc(cName(cT(x.c,semi),fl))}${x.c&&!kCommon(s.key,x.c)?'<span class="dot"></span>':""}</button>`).join("")}</div>
   <p class="small" style="margin:-4px 4px 10px">แตะคอร์ดเพื่อกระโดดไปช่วงนั้น · กดค้างเพื่อแก้คอร์ด</p>
@@ -662,7 +683,7 @@ function renderSong(){const s=openSong,dk=kT(s.key,semi),fl=kFlats(dk),cp=capoSu
    <div class="line"><span>ตัดเสียงกีต้าร์</span><span class="small">ยังไม่มีในเวอร์ชันเว็บ</span></div></div>
   <h2>คอร์ดที่ใช้ในเพลง <span class="small" style="font-weight:400"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--pur)"></span> นอกคีย์</span></h2>
   <div class="card"><div class="dgrid">${uniq(s).map(c=>`<div class="ug">${!kCommon(s.key,c)?'<span class="dot"></span>':""}<div class="dname">${esc(cName(cT(c,semi),fl))}</div>${diagram(cT(c,semi),fl,80)}</div>`).join("")}</div></div>`;
-  $("#bk").onclick=()=>show("home");$("#toKey").onclick=()=>{keySel={t:dk.t,m:dk.m};show("keys")};
+  $("#bk").onclick=()=>show("home");if($("#toFull"))$("#toFull").onclick=()=>{const m=s.title.replace(/ \(30 วิ\)$/,"").split(" – ");fullGuide(m[0],m[1]||"")};$("#toKey").onclick=()=>{keySel={t:dk.t,m:dk.m};show("keys")};
   if(urlObj){$("#pp").onclick=()=>{if(au.paused){if(au.ended||au.currentTime>=s.dur-0.05)au.currentTime=0;au.play().catch(()=>{})}else au.pause()};
     $("#m5").onclick=()=>au.currentTime=Math.max(0,au.currentTime-5);$("#p5").onclick=()=>au.currentTime=Math.min(s.dur,au.currentTime+5);
     const pos=$("#pos");pos.oninput=()=>{scrub=true;$("#tNow").textContent=fmt(+pos.value)};pos.onchange=()=>{au.currentTime=+pos.value;scrub=false}}
